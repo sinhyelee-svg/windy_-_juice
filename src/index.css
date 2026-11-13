@@ -1,1 +1,18 @@
 @import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', 'Noto Sans KR', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: #D8D8D8;
+    color: #141414;
+  }
+
+  .font-mono-tabular {
+    font-family: 'IBM Plex Mono', 'Plus Jakarta Sans', 'Noto Sans KR', monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.folder-tab {
+  clip-path: polygon(10px 0%, calc(100% - 10px) 0%, 100% 100%, 0% 100%);
+}
