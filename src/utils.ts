@@ -56,8 +56,9 @@ export function calculateTransactions(
     balances[p.id] = 0;
   });
 
-  // 각 지출마다 지출자와 참가자 간의 밸런스 계산
+  // 각 지출마다 지출자와 참가자 간의 밸런스 계산 (환전된 NT$ 지출은 총 정산에서 제외)
   expenses.forEach(expense => {
+    if (expense.currency === "TWD") return;
     const payerId = expense.payerId;
     const amount = Number(expense.amount) || 0;
     const sharers = expense.participantIds;

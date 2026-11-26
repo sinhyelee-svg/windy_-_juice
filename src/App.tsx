@@ -428,14 +428,14 @@ export default function App() {
     );
   };
 
-  // 원화 환산 계산
+  // 원화 저장 금액 계산 (NT$는 원화로 환산하지 않고 0으로 저장, originalAmount에 NT$ 유지)
   const calculatedKrwAmount = useMemo(() => {
     if (typeof expenseRawAmount !== "number" || expenseRawAmount <= 0) return 0;
     if (expenseInputCurrency === "TWD") {
-      return Math.round(expenseRawAmount * exchangeRate);
+      return 0;
     }
     return Math.round(expenseRawAmount);
-  }, [expenseRawAmount, expenseInputCurrency, exchangeRate]);
+  }, [expenseRawAmount, expenseInputCurrency]);
 
   // 새 지출 추가
   const handleAddExpense = async (e: React.FormEvent) => {
@@ -485,12 +485,13 @@ export default function App() {
 
   // 지출 항목 수정 모달 열기
   const handleOpenEditExpense = (expense: Expense) => {
-    const isTwd = expense.currency === "TWD" && typeof expense.originalAmount === "number" && expense.originalAmount > 0;
+    const isTwd = expense.currency === "TWD";
+    const twdValue = Number(expense.originalAmount ?? expense.amount) || 0;
     setEditingExpense({
       id: expense.id,
       title: expense.title,
       currency: isTwd ? "TWD" : "KRW",
-      rawAmount: isTwd ? expense.originalAmount! : expense.amount,
+      rawAmount: isTwd ? twdValue : expense.amount,
       category: expense.category || "food",
       payerId: expense.payerId,
       participantIds: expense.participantIds.length > 0 ? expense.participantIds : participants.map((p) => p.id),
@@ -523,9 +524,7 @@ export default function App() {
     }
 
     const krwAmount =
-      editingExpense.currency === "TWD"
-        ? Math.round(Number(editingExpense.rawAmount) * exchangeRate)
-        : Math.round(Number(editingExpense.rawAmount));
+      editingExpense.currency === "TWD" ? 0 : Math.round(Number(editingExpense.rawAmount));
     const noteTrimmed = editingExpense.note.trim();
 
     const updatedExpense: Expense = {
@@ -613,14 +612,12 @@ export default function App() {
     return calculateTransactions(participants, expenses);
   }, [participants, expenses]);
 
-  // 총 지출 및 개인별 통계 계산
+  // 총 지출 및 개인별 통계 계산 (NT$ 지출은 총 지출에서 합산하지 않고 원화 지출만 집계)
   const totalSpent = useMemo(() => {
-    return expenses.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+    return expenses
+      .filter((item) => item.currency !== "TWD")
+      .reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
   }, [expenses]);
-
-  const totalSpentTwd = useMemo(() => {
-    return Math.round(totalSpent / exchangeRate);
-  }, [totalSpent, exchangeRate]);
 
   const perPersonAverage = useMemo(() => {
     return participants.length > 0 ? Math.round(totalSpent / participants.length) : 0;
@@ -632,26 +629,34 @@ export default function App() {
     return expenses.filter((e) => (e.category || "etc") === selectedFilterCategory);
   }, [expenses, selectedFilterCategory]);
 
-  // 카테고리별 통계 계산 (분석 탭용)
+  // 카테고리별 통계 계산 (항목별 보기 탭용: 원화와 NT$ 각각 합산)
   const categoryStats = useMemo(() => {
-    const totals: { [key: string]: { amount: number; count: number } } = {};
+    const totals: { [key: string]: { krwAmount: number; twdAmount: number; count: number } } = {};
     CATEGORIES.forEach((c) => {
-      totals[c.id] = { amount: 0, count: 0 };
+      totals[c.id] = { krwAmount: 0, twdAmount: 0, count: 0 };
     });
     expenses.forEach((e) => {
       const cat = e.category && totals[e.category] ? e.category : "etc";
-      totals[cat].amount += Number(e.amount) || 0;
+      if (e.currency === "TWD") {
+        totals[cat].twdAmount += Number(e.originalAmount ?? e.amount) || 0;
+      } else {
+        totals[cat].krwAmount += Number(e.amount) || 0;
+      }
       totals[cat].count += 1;
     });
     return CATEGORIES.map((c) => ({
       ...c,
-      amount: totals[c.id].amount,
+      krwAmount: totals[c.id].krwAmount,
+      twdAmount: totals[c.id].twdAmount,
       count: totals[c.id].count,
-      percent: totalSpent > 0 ? Math.round((totals[c.id].amount / totalSpent) * 100) : 0
-    })).sort((a, b) => b.amount - a.amount);
-  }, [expenses, totalSpent]);
+      percent: totalSpent > 0 ? Math.round((totals[c.id].krwAmount / totalSpent) * 100) : 0
+    })).sort(
+      (a, b) =>
+        b.krwAmount + b.twdAmount * exchangeRate - (a.krwAmount + a.twdAmount * exchangeRate)
+    );
+  }, [expenses, totalSpent, exchangeRate]);
 
-  // 개인별 지출/부담 밸런스 맵
+  // 개인별 지출/부담 밸런스 맵 (원화 지출 기준)
   const participantBalances = useMemo(() => {
     const map: { [id: string]: { paid: number; shouldPay: number; net: number } } = {};
     participants.forEach((p) => {
@@ -659,6 +664,7 @@ export default function App() {
     });
 
     expenses.forEach((e) => {
+      if (e.currency === "TWD") return;
       const amt = Number(e.amount) || 0;
       if (map[e.payerId]) {
         map[e.payerId].paid += amt;
@@ -688,7 +694,7 @@ export default function App() {
     }
 
     let text = `[대만 타이중 여행 최종 정산 안내]\n`;
-    text += `총 경비: ${formatCurrency(totalSpent)} (NT$ ${totalSpentTwd.toLocaleString()})\n`;
+    text += `총 경비(원화): ${formatCurrency(totalSpent)}\n`;
     text += `참여 인원: ${participants.length}명 (1인 평균 ${formatCurrency(perPersonAverage)})\n\n`;
     text += `송금 정산 내역:\n`;
 
@@ -718,7 +724,7 @@ export default function App() {
     );
   }
 
-  // 현재 시트 배경색 (참고 이미지처럼 섹션/탭에 따라 화이트 / 아이스블루 / 블러쉬핑크)
+  // 현재 시트 배경색 (섹션/탭에 따라 화이트 / 아이스블루 / 블러쉬핑크)
   const sheetBgClass =
     activeTab === "analytics"
       ? "bg-[#F5DCE3]"
@@ -738,7 +744,7 @@ export default function App() {
 
       {/* 메인 아키텍처 파일 폴더 시트 컨테이너 (상단 헤더 없음) */}
       <div className="max-w-[1120px] w-full mx-auto">
-        {/* 파일 폴더 상단 파스텔 탭 스트립 (참고 이미지의 6개 사다리꼴 폴더 탭) */}
+        {/* 파일 폴더 상단 파스텔 탭 스트립 */}
         <div className="flex items-end gap-1 sm:gap-1.5 px-3 sm:px-6 overflow-x-auto scrollbar-none">
           <button
             type="button"
@@ -845,8 +851,8 @@ export default function App() {
                   <div className="text-xl sm:text-2xl font-extrabold font-mono-tabular tracking-tight text-[#141414]">
                     {formatCurrency(totalSpent)}
                   </div>
-                  <div className="text-xs font-mono-tabular font-semibold text-[#555555] mt-0.5">
-                    {formatTWD(totalSpentTwd)}
+                  <div className="text-[11px] font-semibold text-[#666666] mt-0.5">
+                    원화 지출 기준 (NT$ 미합산)
                   </div>
                 </div>
               </div>
@@ -861,8 +867,8 @@ export default function App() {
                   <div className="text-xl sm:text-2xl font-extrabold font-mono-tabular tracking-tight text-[#141414]">
                     {formatCurrency(perPersonAverage)}
                   </div>
-                  <div className="text-xs font-mono-tabular font-semibold text-[#555555] mt-0.5">
-                    {formatTWD(perPersonAverage / exchangeRate)}
+                  <div className="text-[11px] font-mono-tabular font-semibold text-[#666666] mt-0.5">
+                    원화 기준 · 약 {formatTWD(perPersonAverage / exchangeRate)}
                   </div>
                 </div>
               </div>
@@ -882,7 +888,7 @@ export default function App() {
                 <div>
                   <p className="text-xs font-bold text-[#141414]">대만 달러(NT$) 환율 설정</p>
                   <p className="text-[11px] text-[#555555] mt-0.5">
-                    입력된 NT$ 금액이 원화(KRW)로 자동 환산되어 정산됩니다.
+                    원화(KRW) 정산 금액의 참고 대만달러 환산 기준으로 사용됩니다.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1116,15 +1122,23 @@ export default function App() {
                         </span>
                       </div>
 
-                      {typeof expenseRawAmount === "number" && expenseRawAmount > 0 && (
-                        <div className="mt-1.5 px-3 py-1.5 bg-[#F5F5F3] border border-[#1A1A1A]/15 text-xs flex items-center justify-between text-[#555555]">
-                          <span>환산 기준 (1 NT$ = {exchangeRate}원)</span>
-                          <span className="font-mono-tabular font-bold text-[#141414]">
-                            {expenseInputCurrency === "TWD"
-                              ? formatCurrency(calculatedKrwAmount)
-                              : formatTWD(expenseRawAmount / exchangeRate)}
+                      {expenseInputCurrency === "TWD" ? (
+                        <div className="mt-1.5 px-3 py-1.5 bg-[#F5F5F3] border border-[#1A1A1A]/15 text-[11px] flex items-center justify-between text-[#555555]">
+                          <span>NT$ 금액 그대로 기록</span>
+                          <span className="font-semibold text-[#141414]">
+                            총 지출 제외 · 항목별 보기에만 합산
                           </span>
                         </div>
+                      ) : (
+                        typeof expenseRawAmount === "number" &&
+                        expenseRawAmount > 0 && (
+                          <div className="mt-1.5 px-3 py-1.5 bg-[#F5F5F3] border border-[#1A1A1A]/15 text-xs flex items-center justify-between text-[#555555]">
+                            <span>참고 환산 (1 NT$ = {exchangeRate}원)</span>
+                            <span className="font-mono-tabular font-bold text-[#141414]">
+                              {formatTWD(expenseRawAmount / exchangeRate)}
+                            </span>
+                          </div>
+                        )
                       )}
                     </div>
 
@@ -1274,6 +1288,8 @@ export default function App() {
                       <div className="p-8 text-center text-xs text-[#555555] bg-white">
                         {expenses.length === 0
                           ? "등록된 지출 내역이 없습니다. 왼쪽에서 지출을 추가해주세요."
+                          : expenses.every((e) => e.currency === "TWD")
+                          ? "정산할 원화(KRW) 지출 내역이 없습니다. (NT$ 지출은 항목별 보기에서 합산됩니다)"
                           : "모두 정확히 정산되어 보낼 정산금이 없습니다."}
                       </div>
                     ) : (
@@ -1447,14 +1463,25 @@ export default function App() {
 
                             <div className="flex items-center gap-3 shrink-0 text-right">
                               <div>
-                                <div className="font-mono-tabular font-bold text-sm text-[#141414]">
-                                  {formatCurrency(expense.amount)}
-                                </div>
-                                <div className="font-mono-tabular text-[11px] text-[#666666]">
-                                  {expense.originalAmount && expense.currency === "TWD"
-                                    ? formatTWD(expense.originalAmount)
-                                    : formatTWD(expense.amount / exchangeRate)}
-                                </div>
+                                {expense.currency === "TWD" ? (
+                                  <>
+                                    <div className="font-mono-tabular font-bold text-sm text-[#141414]">
+                                      {formatTWD(Number(expense.originalAmount ?? expense.amount) || 0)}
+                                    </div>
+                                    <div className="text-[11px] text-[#666666]">
+                                      환전 NT$ 지출
+                                    </div>
+                                  </>
+                                ) : (
+                                  <>
+                                    <div className="font-mono-tabular font-bold text-sm text-[#141414]">
+                                      {formatCurrency(expense.amount)}
+                                    </div>
+                                    <div className="font-mono-tabular text-[11px] text-[#666666]">
+                                      원화 지출
+                                    </div>
+                                  </>
+                                )}
                               </div>
 
                               <div className="flex items-center gap-1">
@@ -1566,12 +1593,20 @@ export default function App() {
                               {payer ? payer.name : "-"}
                             </td>
                             <td className="py-3 px-4 text-right font-mono-tabular font-bold whitespace-nowrap">
-                              {formatCurrency(expense.amount)}
+                              {expense.currency === "TWD" ? (
+                                <span className="text-[#AAAAAA] font-normal">-</span>
+                              ) : (
+                                formatCurrency(expense.amount)
+                              )}
                             </td>
-                            <td className="py-3 px-4 text-right font-mono-tabular text-[#555555] whitespace-nowrap">
-                              {expense.originalAmount && expense.currency === "TWD"
-                                ? formatTWD(expense.originalAmount)
-                                : formatTWD(expense.amount / exchangeRate)}
+                            <td className="py-3 px-4 text-right font-mono-tabular whitespace-nowrap">
+                              {expense.currency === "TWD" ? (
+                                <span className="font-bold text-[#141414]">
+                                  {formatTWD(Number(expense.originalAmount ?? expense.amount) || 0)}
+                                </span>
+                              ) : (
+                                <span className="text-[#AAAAAA]">-</span>
+                              )}
                             </td>
                             <td className="py-3 px-3 text-center whitespace-nowrap">
                               <div className="inline-flex items-center gap-1">
@@ -1620,18 +1655,18 @@ export default function App() {
                     항목별 지출 분석
                   </h2>
                   <p className="text-xs text-[#555555] mt-4 leading-relaxed">
-                    항공료, 숙박비, 식비, 간식비, 교통비 등 8개 카테고리별로 지출 비중과
-                    현지 대만달러 환산 금액을 한눈에 확인할 수 있습니다.
+                    항공료, 숙박비, 식비, 간식비 등 8개 카테고리별로 원화(KRW) 지출과
+                    환전한 NT$ 합계를 각각 확인할 수 있습니다.
                   </p>
                 </div>
 
                 <div className="mt-8 pt-5 border-t border-[#1A1A1A]/20">
-                  <div className="text-xs font-bold text-[#555555]">총 지출 합계</div>
+                  <div className="text-xs font-bold text-[#555555]">총 원화 지출 합계</div>
                   <div className="text-3xl font-extrabold font-mono-tabular text-[#141414] mt-1">
                     {formatCurrency(totalSpent)}
                   </div>
-                  <div className="text-xs font-mono-tabular font-semibold text-[#6E4954] mt-0.5">
-                    {formatTWD(totalSpentTwd)}
+                  <div className="text-[11px] font-semibold text-[#6E4954] mt-1">
+                    NT$ 지출은 총 지출에서 제외되며 오른쪽 각 항목에 합산됩니다.
                   </div>
                 </div>
               </div>
@@ -1662,15 +1697,48 @@ export default function App() {
 
                       <div className="mt-4 flex items-baseline justify-between gap-2">
                         <div>
-                          <div className="text-2xl font-extrabold font-mono-tabular tracking-tight text-[#141414]">
-                            {formatCurrency(cat.amount)}
-                          </div>
-                          <div className="text-[11px] font-mono-tabular text-[#666666] mt-0.5">
-                            {formatTWD(cat.amount / exchangeRate)} · {cat.count}건
-                          </div>
+                          {cat.krwAmount > 0 ? (
+                            <>
+                              <div className="text-2xl font-extrabold font-mono-tabular tracking-tight text-[#141414]">
+                                {formatCurrency(cat.krwAmount)}
+                              </div>
+                              <div className="text-xs font-mono-tabular mt-0.5">
+                                {cat.twdAmount > 0 ? (
+                                  <span className="font-bold text-[#6E4954]">
+                                    + {formatTWD(cat.twdAmount)}
+                                  </span>
+                                ) : (
+                                  <span className="text-[#777777]">NT$ 0</span>
+                                )}
+                                <span className="text-[#666666]"> · {cat.count}건</span>
+                              </div>
+                            </>
+                          ) : cat.twdAmount > 0 ? (
+                            <>
+                              <div className="text-2xl font-extrabold font-mono-tabular tracking-tight text-[#141414]">
+                                {formatTWD(cat.twdAmount)}
+                              </div>
+                              <div className="text-[11px] font-mono-tabular text-[#666666] mt-0.5">
+                                원화 0원 · {cat.count}건
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="text-2xl font-extrabold font-mono-tabular tracking-tight text-[#141414]">
+                                0원
+                              </div>
+                              <div className="text-[11px] font-mono-tabular text-[#666666] mt-0.5">
+                                NT$ 0 · 0건
+                              </div>
+                            </>
+                          )}
                         </div>
-                        <span className="text-base font-extrabold font-mono-tabular text-[#141414]">
-                          {cat.percent}%
+                        <span className="text-sm font-extrabold font-mono-tabular text-[#141414]">
+                          {cat.krwAmount > 0
+                            ? `${cat.percent}%`
+                            : cat.twdAmount > 0
+                            ? "NT$"
+                            : "0%"}
                         </span>
                       </div>
                     </div>
@@ -1799,15 +1867,23 @@ export default function App() {
                       {editingExpense.currency === "TWD" ? "NT$" : "원"}
                     </span>
                   </div>
-                  {typeof editingExpense.rawAmount === "number" && editingExpense.rawAmount > 0 && (
-                    <div className="mt-1.5 px-3 py-1.5 bg-[#F5F5F3] border border-[#1A1A1A]/15 text-xs flex items-center justify-between text-[#555555]">
-                      <span>환산 금액 (1 NT$ = {exchangeRate}원)</span>
-                      <span className="font-mono-tabular font-bold text-[#141414]">
-                        {editingExpense.currency === "TWD"
-                          ? formatCurrency(Math.round(editingExpense.rawAmount * exchangeRate))
-                          : formatTWD(editingExpense.rawAmount / exchangeRate)}
+                  {editingExpense.currency === "TWD" ? (
+                    <div className="mt-1.5 px-3 py-1.5 bg-[#F5F5F3] border border-[#1A1A1A]/15 text-[11px] flex items-center justify-between text-[#555555]">
+                      <span>NT$ 금액 그대로 기록</span>
+                      <span className="font-semibold text-[#141414]">
+                        총 지출 제외 · 항목별 보기에만 합산
                       </span>
                     </div>
+                  ) : (
+                    typeof editingExpense.rawAmount === "number" &&
+                    editingExpense.rawAmount > 0 && (
+                      <div className="mt-1.5 px-3 py-1.5 bg-[#F5F5F3] border border-[#1A1A1A]/15 text-xs flex items-center justify-between text-[#555555]">
+                        <span>참고 환산 (1 NT$ = {exchangeRate}원)</span>
+                        <span className="font-mono-tabular font-bold text-[#141414]">
+                          {formatTWD(editingExpense.rawAmount / exchangeRate)}
+                        </span>
+                      </div>
+                    )
                   )}
                 </div>
 
